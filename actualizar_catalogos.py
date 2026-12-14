@@ -1,11 +1,16 @@
 #!/usr/bin/env python3
 """
-actualizar_catalogos.py — Regenera los 8 catálogos PDF, deploya a Vercel via git
-push, y refresca los flipbooks en Heyzine.
+actualizar_catalogos.py — Regenera los 8 catálogos PDF y deploya a Vercel via
+git push. La fuente de verdad es catalogos.elforastero.com.ar (siempre al día).
 
 Uso:
     python3 actualizar_catalogos.py                # pipeline completo
-    python3 actualizar_catalogos.py --skip-heyzine # sin paso Heyzine
+    python3 actualizar_catalogos.py --con-heyzine  # además intenta subir a Heyzine
+
+Heyzine (14/12/2026): la API es idempotente por URL del PDF y no reemplaza el
+PDF de un flipbook existente, así que re-subir NO actualiza nada (los flipbooks
+quedaron con la versión de la primera subida). Por eso el paso es opcional y
+viene apagado: los links a compartir son los de catalogos.elforastero.com.ar.
 
 Flujo:
     1. Descarga las 7 listas Nexion (Cervantes Depósito) desde
@@ -16,12 +21,12 @@ Flujo:
     4. Sincroniza los contadores del index.html con el count real de cada PDF.
     5. Commit + push → Vercel re-deploya automáticamente.
     6. Espera que el deploy de Vercel sirva los PDFs nuevos.
-    7. Re-sube a Heyzine — los flipbook IDs/URLs se mantienen (dedup por URL).
+    7. (Solo con --con-heyzine) sube a Heyzine. No refresca flipbooks existentes.
 
 Requisitos:
     - generar_desde_lista.py + generar_accesorios.py en ../catalogo-template/
     - .env con credenciales Magento en ../catalogo-template/
-    - .env con HEYZINE_API_KEY en ../../Claude-Code/.env (un nivel arriba)
+    - (Solo --con-heyzine) .env con HEYZINE_API_KEY en ../.env
     - playwright instalado (pip3 install playwright && python3 -m playwright install chromium)
     - git configurado con remote origin
     - listas.elforastero.com.ar accesible (Nexion base CSV ya cargado en el sitio)
@@ -314,8 +319,11 @@ def verificar_magento():
 
 def main():
     parser = argparse.ArgumentParser()
+    parser.add_argument("--con-heyzine", action="store_true",
+                        help="Además sube a Heyzine (no refresca flipbooks "
+                             "existentes: Heyzine deduplica por URL)")
     parser.add_argument("--skip-heyzine", action="store_true",
-                        help="No re-sube los flipbooks a Heyzine al final")
+                        help="Obsoleto: Heyzine ya viene apagado por defecto")
     parser.add_argument("--skip-accesorios", action="store_true",
                         help="Salta el catálogo Accesorios (Cocooning/Hunter, "
                              "Excel local). Útil para corridas en CI sin Excel local.")
@@ -467,16 +475,15 @@ def main():
     print("\nVercel va a re-deployar en ~1 minuto.")
     print("URL: https://catalogos.elforastero.com.ar")
 
-    # Paso final: refrescar flipbooks en Heyzine (dedup por URL → mismos IDs)
-    if args.skip_heyzine:
-        print("\n[--skip-heyzine] Salteo paso Heyzine.")
+    probe_local = os.path.join(PDFS_DIR, "equinos.pdf")
+    if not args.con_heyzine:
+        esperar_deploy_vercel(probe_local)
         print("\nListo.")
         return
 
     print("\n" + "=" * 60)
     print("  Heyzine: esperando Vercel y re-subiendo flipbooks")
     print("=" * 60)
-    probe_local = os.path.join(PDFS_DIR, "equinos.pdf")
     esperar_deploy_vercel(probe_local)
     ok = correr_heyzine()
     if ok:
