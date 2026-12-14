@@ -221,19 +221,43 @@ def process_image_crop_to_jpg(image_bytes):
         return None
 
 
-def get_processed_image_data_uri(url, script_dir):
-    """Descarga, cachea y procesa una imagen. Retorna data URI base64 o None.
+IMAGENES_EXTRA_EXTS = (".jpg", ".jpeg", ".png", ".webp")
 
-    Usa cache en disco (.image_cache/) para no reprocesar entre runs.
+
+def find_local_image(script_dir, sku):
+    """Foto propia para productos sin imagen en Magento.
+
+    Busca imagenes_extra/<sku>.(jpg|jpeg|png|webp) junto al generador.
+    Retorna el path o None. Magento siempre tiene prioridad.
     """
+    folder = os.path.join(script_dir, "imagenes_extra")
+    for ext in IMAGENES_EXTRA_EXTS:
+        path = os.path.join(folder, sku + ext)
+        if os.path.isfile(path):
+            return path
+    return None
+
+
+def get_processed_image_data_uri(url, script_dir):
+    """Descarga (o lee del disco), cachea y procesa una imagen.
+
+    `url` puede ser una URL http(s) o un path local de imagenes_extra/.
+    Retorna data URI base64 o None. Usa cache en disco (.image_cache/).
+    """
+    is_local = os.path.isfile(url)
+    key_src = f"{url}|{os.path.getmtime(url)}" if is_local else url
     cache_dir = _image_cache_dir(script_dir)
-    cache_file = os.path.join(cache_dir, _cache_key(url) + ".jpg")
+    cache_file = os.path.join(cache_dir, _cache_key(key_src) + ".jpg")
 
     if os.path.exists(cache_file):
         with open(cache_file, "rb") as f:
             jpg_bytes = f.read()
     else:
-        raw = download_image_bytes(url)
+        if is_local:
+            with open(url, "rb") as f:
+                raw = f.read()
+        else:
+            raw = download_image_bytes(url)
         if raw is None:
             return None
         jpg_bytes = process_image_crop_to_jpg(raw)
@@ -1216,6 +1240,7 @@ def main():
     image_cache = {}  # sku -> image_url o None
     total = len(products)
     not_found = 0
+    local_used = 0
 
     for idx, product in enumerate(products, 1):
         sku = product["sku"]
@@ -1229,6 +1254,10 @@ def main():
             sys.stdout.flush()
 
             image_url = fetch_product_image(base_url, token, sku)
+            if image_url is None:
+                image_url = find_local_image(script_dir, sku)
+                if image_url:
+                    local_used += 1
             image_cache[sku] = image_url
             product["image_url"] = image_url
 
@@ -1236,8 +1265,13 @@ def main():
                 not_found += 1
 
     print(f"\r  Obteniendo imagenes: {total}/{total} - listo.")
+    if local_used:
+        print(f"  Con foto propia (imagenes_extra/): {local_used}")
     if not_found:
         print(f"  Productos sin imagen: {not_found} (se excluyen del catalogo)")
+        for p in products:
+            if not p.get("image_url"):
+                print(f"    - {p['sku']} {p['name']}")
 
     # --- Procesar imagenes: crop + transparencia (elimina doble contenedor) ---
     print(f"\nProcesando imagenes (crop + transparencia)...")
