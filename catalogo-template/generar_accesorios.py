@@ -132,8 +132,11 @@ def read_excel_accesorios(excel_path):
     return products
 
 
-def build_parent_image_map(base_url, token):
-    """SKU hijo (talle/color) -> URL de la foto de su configurable padre.
+def build_parent_map(base_url, token):
+    """SKU hijo (talle) -> {"sku", "name", "image"} de su configurable padre.
+
+    Sirve para dos cosas: la foto (los talles no tienen foto propia) y para
+    agrupar todos los talles de un mismo producto/color en una sola ficha.
 
     En Magento los talles de Cocooning no tienen foto propia: vive en el
     producto maestro. Misma lógica que scripts/lista_cocooning/fetch_magento.py.
@@ -166,19 +169,73 @@ def build_parent_image_map(base_url, token):
     confs = todas(
         "searchCriteria[filter_groups][0][filters][0][field]=type_id"
         "&searchCriteria[filter_groups][0][filters][0][value]=configurable&",
-        "items[sku,media_gallery_entries[file,types,disabled],"
+        "items[sku,name,media_gallery_entries[file,types,disabled],"
         "extension_attributes[configurable_product_links]],total_count")
     mapa = {}
     for c in confs:
         media = [m for m in (c.get("media_gallery_entries") or []) if not m.get("disabled")]
-        if not media:
-            continue
-        f = next((m["file"] for m in media if "image" in (m.get("types") or [])), media[0]["file"])
-        url = f"{base_url.rstrip('/')}/pub/media/catalog/product{f}"
+        url = None
+        if media:
+            f = next((m["file"] for m in media if "image" in (m.get("types") or [])), media[0]["file"])
+            url = f"{base_url.rstrip('/')}/pub/media/catalog/product{f}"
+        info = {"sku": str(c["sku"]).strip(), "name": (c.get("name") or "").strip(),
+                "image": url}
         for hijo in (c.get("extension_attributes") or {}).get("configurable_product_links") or []:
             if hijo in sku_de:
-                mapa[sku_de[hijo]] = url
+                mapa[sku_de[hijo]] = info
     return mapa
+
+
+def agrupar_talles(products, padres):
+    """Junta en una ficha los talles de un mismo configurable (mismo color).
+
+    Mantiene el orden del Excel (posición del primer talle) y no mezcla
+    subcategorías. Cada ficha agrupada lleva "talles" (cantidad) y "skus".
+    """
+    grupos, orden = {}, []
+    for p in products:
+        padre = padres.get(p["sku"])
+        key = (p["subcategory"], padre["sku"]) if padre else (p["subcategory"], "solo", p["sku"])
+        if key not in grupos:
+            grupos[key] = {"padre": padre, "items": []}
+            orden.append(key)
+        grupos[key]["items"].append(p)
+
+    fichas = []
+    for key in orden:
+        g = grupos[key]
+        items = g["items"]
+        if len(items) == 1:
+            fichas.append(items[0])
+            continue
+        ficha = dict(items[0])
+        ficha["name"] = (g["padre"]["name"] or items[0]["name"]).upper()
+        ficha["skus"] = [x["sku"] for x in items]
+        ficha["talles"] = len(items)
+        ficha["image_url"] = next((x["image_url"] for x in items if x.get("image_url")), None)
+        fichas.append(ficha)
+    return fichas
+
+
+def render_card_accesorio(product):
+    """Ficha de producto; si agrupa talles muestra cuántos y sus códigos."""
+    from generar_desde_lista import render_product_card, split_product_name
+    if not product.get("talles"):
+        return render_product_card(product)
+    line1, line2 = split_product_name(product["name"])
+    variante = f"{line2} · {product['talles']} talles" if line2 else f"{product['talles']} talles"
+    codigos = " · ".join(product["skus"])
+    return f"""
+        <div class="product-card">
+          <div class="product-image-wrap">
+            <img class="product-image" src="{escape(product["image_url"], quote=True)}" alt="{escape(line1)}">
+          </div>
+          <div class="product-info">
+            <div class="product-name">{escape(line1)}</div>
+            <div class="product-variant">{escape(variante)}</div>
+            <div class="product-meta">C&oacute;d. {escape(codigos)}</div>
+          </div>
+        </div>"""
 
 
 # =============================================================================
@@ -229,9 +286,7 @@ def render_cover_page_accesorios(category_name):
 
 def render_product_page_accesorios(products_chunk, subcategory_label):
     """Pagina de productos con subcategoria en el header bar."""
-    from generar_desde_lista import render_product_card
-
-    cards_html = "\n".join(render_product_card(p) for p in products_chunk)
+    cards_html = "\n".join(render_card_accesorio(p) for p in products_chunk)
 
     cocooning_header_logo = ""
     if LOGO_COCOONING_B64:
@@ -437,16 +492,15 @@ def main():
     print(f"\nObteniendo imagenes de Magento API ({len(products)} SKUs)...")
     not_found = 0
     origenes = {"propia": 0, "padre": 0, "local": 0}
-    padres = None
+    print("  Leyendo configurables (talles) de Magento...")
+    padres = build_parent_map(base_url, token)
     for idx, product in enumerate(products, 1):
         sys.stdout.write(f"\r  {idx}/{len(products)}...")
         sys.stdout.flush()
         image_url = fetch_product_image(base_url, token, product["sku"])
         origen = "propia"
         if image_url is None:
-            if padres is None:
-                padres = build_parent_image_map(base_url, token)
-            image_url, origen = padres.get(product["sku"]), "padre"
+            image_url, origen = (padres.get(product["sku"]) or {}).get("image"), "padre"
         if image_url is None:
             image_url, origen = find_local_image(script_dir, product["sku"]), "local"
         product["image_url"] = image_url
@@ -479,9 +533,12 @@ def main():
     if proc_failed:
         print(f"  Fallos: {proc_failed}")
 
-    # Filtrar productos sin imagen
+    # Una ficha por producto/color con todos sus talles; despues filtrar sin imagen
+    articulos = len(products)
+    products = agrupar_talles(products, padres)
+    print(f"\nFichas: {len(products)} (agrupan {articulos} articulos por talle)")
     products = [p for p in products if p.get("image_url")]
-    print(f"\nProductos finales (con imagen): {len(products)}")
+    print(f"Fichas finales (con imagen): {len(products)}")
 
     if not products:
         print("Ningun producto tiene imagen. Abortando.", file=sys.stderr)
