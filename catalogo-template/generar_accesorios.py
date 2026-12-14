@@ -218,12 +218,12 @@ def render_product_page_accesorios(products_chunk, subcategory_label):
       <div class="footer-phones">
         <div class="footer-phone-item">
           {SVG_ICON_WHATSAPP}
-          <span>298 4222 800</span>
+          <span>298 452-0520</span>
           <span class="footer-phone-branch">CERVANTES</span>
         </div>
         <div class="footer-phone-item">
           {SVG_ICON_WHATSAPP}
-          <span>298 4222 800</span>
+          <span>298 452-0520</span>
           <span class="footer-phone-branch">SANTA ROSA</span>
         </div>
         <div class="footer-phone-item">

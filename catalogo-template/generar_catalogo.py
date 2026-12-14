@@ -775,12 +775,12 @@ def render_product_page(products_chunk):
       <div class="footer-phones">
         <div class="footer-phone-item">
           {SVG_ICON_WHATSAPP}
-          <span>298 4222 800</span>
+          <span>298 452-0520</span>
           <span class="footer-phone-branch">CERVANTES</span>
         </div>
         <div class="footer-phone-item">
           {SVG_ICON_WHATSAPP}
-          <span>298 4222 800</span>
+          <span>298 452-0520</span>
           <span class="footer-phone-branch">SANTA ROSA</span>
         </div>
         <div class="footer-phone-item">
@@ -810,14 +810,14 @@ def render_back_page():
         <div class="back-branch-name">Cervantes</div>
         <div class="back-branch-phone">
           {SVG_ICON_WHATSAPP_GREEN}
-          298 4222 800
+          298 452-0520
         </div>
       </div>
       <div class="back-branch">
         <div class="back-branch-name">Santa Rosa</div>
         <div class="back-branch-phone">
           {SVG_ICON_WHATSAPP_GREEN}
-          298 4222 800
+          298 452-0520
         </div>
       </div>
       <div class="back-branch">
