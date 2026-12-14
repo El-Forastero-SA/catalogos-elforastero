@@ -264,6 +264,38 @@ def update_index_counts(counts):
     return changes
 
 
+def verificar_magento():
+    """Corta temprano si la API de Magento no responde como Magento.
+
+    Caso real oct-dic 2026: el secret MAGENTO_BASE_URL quedó apuntando a la web
+    nueva (Next.js) en vez de api.elforastero.com.ar; cada SKU daba 404/timeout
+    y el workflow falló 5 veces seguidas con "Ningun producto tiene imagen".
+    """
+    import json
+    env = {}
+    with open(os.path.join(CATALOGO_DIR, ".env"), encoding="utf-8") as f:
+        for line in f:
+            if "=" in line and not line.lstrip().startswith("#"):
+                k, v = line.strip().split("=", 1)
+                env[k] = v
+    base = env.get("MAGENTO_BASE_URL", "").rstrip("/")
+    url = f"{base}/rest/V1/products?searchCriteria%5BpageSize%5D=1&fields=items%5Bsku%5D"
+    req = urllib.request.Request(url, headers={
+        "Authorization": f"Bearer {env.get('MAGENTO_ACCESS_TOKEN', '')}"})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            if json.loads(resp.read()).get("items"):
+                print(f"Magento OK ({base})\n")
+                return
+        motivo = "respondió sin productos"
+    except Exception as e:
+        motivo = str(e)
+    print(f"Error: la API de Magento no responde en {base!r} ({motivo}).\n"
+          f"  Revisar MAGENTO_BASE_URL (debe ser https://api.elforastero.com.ar)"
+          f" y MAGENTO_ACCESS_TOKEN.", file=sys.stderr)
+    sys.exit(1)
+
+
 # =============================================================================
 # Main
 # =============================================================================
@@ -288,6 +320,8 @@ def main():
         if not os.path.exists(g):
             print(f"Error: no se encontró {g}", file=sys.stderr)
             sys.exit(1)
+
+    verificar_magento()
 
     # Filtrar catálogos según flags
     catalogos_a_correr = list(CATALOGOS)
