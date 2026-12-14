@@ -33,6 +33,7 @@ from html import escape
 from generar_desde_lista import (
     load_env,
     fetch_product_image,
+    find_local_image,
     get_processed_image_data_uri,
     split_product_name,
     SVG_ICON_WEB,
@@ -83,17 +84,26 @@ def read_excel_accesorios(excel_path):
     products = []
     current_subcategory = None
 
-    for i, row in enumerate(ws.iter_rows(values_only=True), 1):
-        if i == 1:
-            continue  # header
+    # Dos formatos: el viejo de Hugo (header en fila 1, subcategoría en col A)
+    # y el de scripts/lista_cocooning (membrete arriba, header "Artículo" en
+    # ~fila 8, subcategoría en col B con col A vacía).
+    rows = list(ws.iter_rows(values_only=True))
+    header_idx = 0
+    for idx, row in enumerate(rows[:20]):
+        if row and str(row[0] or "").strip().lower() in ("artículo", "articulo"):
+            header_idx = idx
+            break
 
-        val_a = row[0]
+    for row in rows[header_idx + 1:]:
+        val_a = row[0] if row else None
         val_b = row[1] if len(row) > 1 else None
 
+        # Subcategoria: una sola de las dos columnas con texto
+        if val_a is None and val_b is not None and str(val_b).strip():
+            current_subcategory = str(val_b).strip()
+            continue
         if val_a is None:
             continue
-
-        # Subcategoria: col A con texto, col B vacia
         if val_b is None:
             val_a_str = str(val_a).strip()
             if val_a_str:
@@ -120,6 +130,55 @@ def read_excel_accesorios(excel_path):
 
     wb.close()
     return products
+
+
+def build_parent_image_map(base_url, token):
+    """SKU hijo (talle/color) -> URL de la foto de su configurable padre.
+
+    En Magento los talles de Cocooning no tienen foto propia: vive en el
+    producto maestro. Misma lógica que scripts/lista_cocooning/fetch_magento.py.
+    """
+    import json
+    import urllib.parse
+    import urllib.request
+
+    def get(query):
+        req = urllib.request.Request(
+            f"{base_url.rstrip('/')}/rest/V1/products?{query}",
+            headers={"Authorization": f"Bearer {token}"})
+        with urllib.request.urlopen(req, timeout=120) as r:
+            return json.load(r)
+
+    def todas(filtro, fields):
+        items, page = [], 1
+        while True:
+            data = get(f"{filtro}searchCriteria[pageSize]=500"
+                       f"&searchCriteria[currentPage]={page}"
+                       f"&fields={urllib.parse.quote(fields)}")
+            batch = data.get("items") or []
+            items += batch
+            if not batch or len(items) >= data.get("total_count", 0):
+                return items
+            page += 1
+
+    sku_de = {p["id"]: str(p["sku"]).strip()
+              for p in todas("", "items[id,sku],total_count")}
+    confs = todas(
+        "searchCriteria[filter_groups][0][filters][0][field]=type_id"
+        "&searchCriteria[filter_groups][0][filters][0][value]=configurable&",
+        "items[sku,media_gallery_entries[file,types,disabled],"
+        "extension_attributes[configurable_product_links]],total_count")
+    mapa = {}
+    for c in confs:
+        media = [m for m in (c.get("media_gallery_entries") or []) if not m.get("disabled")]
+        if not media:
+            continue
+        f = next((m["file"] for m in media if "image" in (m.get("types") or [])), media[0]["file"])
+        url = f"{base_url.rstrip('/')}/pub/media/catalog/product{f}"
+        for hijo in (c.get("extension_attributes") or {}).get("configurable_product_links") or []:
+            if hijo in sku_de:
+                mapa[sku_de[hijo]] = url
+    return mapa
 
 
 # =============================================================================
@@ -377,15 +436,31 @@ def main():
     # --- Magento: imagenes ---
     print(f"\nObteniendo imagenes de Magento API ({len(products)} SKUs)...")
     not_found = 0
+    origenes = {"propia": 0, "padre": 0, "local": 0}
+    padres = None
     for idx, product in enumerate(products, 1):
         sys.stdout.write(f"\r  {idx}/{len(products)}...")
         sys.stdout.flush()
         image_url = fetch_product_image(base_url, token, product["sku"])
+        origen = "propia"
+        if image_url is None:
+            if padres is None:
+                padres = build_parent_image_map(base_url, token)
+            image_url, origen = padres.get(product["sku"]), "padre"
+        if image_url is None:
+            image_url, origen = find_local_image(script_dir, product["sku"]), "local"
         product["image_url"] = image_url
         if image_url is None:
             not_found += 1
+        else:
+            origenes[origen] += 1
     print(f"\r  {len(products)}/{len(products)} - listo.")
-    print(f"  Sin imagen en Magento: {not_found}")
+    print(f"  Fotos: {origenes['propia']} propias, {origenes['padre']} del padre "
+          f"configurable, {origenes['local']} de imagenes_extra/")
+    print(f"  Sin imagen: {not_found}")
+    for p in products:
+        if not p.get("image_url"):
+            print(f"    - {p['sku']} {p['name']}")
 
     # --- Procesar imagenes ---
     print(f"\nProcesando imagenes (crop + JPG)...")

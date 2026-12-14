@@ -61,6 +61,17 @@ SUCURSAL_LISTA = "Cervantes|Deposito"
 # Regex que matchea la línea "Productos: N" del resumen del generador
 PRODUCT_COUNT_RE = re.compile(r"Productos:\s+(\d+)")
 
+def ultima_lista_cocooning():
+    """Excel más reciente de la Lista Clientes Cocooning (pipeline de
+    scripts/lista_cocooning, el que se le arma al hermano de Caco). Solo local:
+    en CI no existe y Accesorios se saltea con --skip-accesorios."""
+    import glob
+    patron = os.path.join(SCRIPT_DIR, "..", "scripts", "lista_cocooning", "output",
+                          "Cocooning - Lista Clientes - *.xlsx")
+    archivos = glob.glob(patron)
+    return max(archivos, key=os.path.getmtime) if archivos else patron
+
+
 # Configuración de catálogos.
 # Para los 7 Nexion: "categoria" = nombre exacto de la categoría en
 # listas.elforastero.com.ar. Lista descargada al vuelo.
@@ -95,7 +106,8 @@ CATALOGOS = [
         "pdf_name": "comestibles-e-higiene.pdf",
     },
     {
-        "excel": os.path.expanduser("~/Downloads/lista precios 24-02-26.xlsx"),
+        # Última Lista Clientes de Cocooning (scripts/lista_cocooning/output/).
+        "excel": ultima_lista_cocooning(),
         "pdf_name": "accesorios.pdf",
         "generator": GENERATOR_ACCESORIOS,
     },
