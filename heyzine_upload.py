@@ -65,7 +65,7 @@ def upload_one(api_key_full: str, pdf_filename: str, title: str) -> dict:
         "pdf": pdf_url,
         "client_id": client_id,
         "title": f"Catálogo {title}",
-        "subtitle": "El Forastero S.A.",
+        "subtitle": "El Forastero S.A.S.",
         "tags": "catalogo,2026,forastero",
         "template": TEMPLATE_ID,
         "page_effect": "magazine",
